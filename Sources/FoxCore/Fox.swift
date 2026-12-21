@@ -9,8 +9,11 @@ public struct Inputs: Sendable {
     public var cursorVel: CGVector
     public var userIdle: Double
     public var quiet: Bool
-    public init(now: Double, dt: Double, cursor: CGPoint, cursorVel: CGVector, userIdle: Double, quiet: Bool) {
+    /// A mouse button is held somewhere (the user is dragging a window, selecting text...).
+    public var buttonDown: Bool
+    public init(now: Double, dt: Double, cursor: CGPoint, cursorVel: CGVector, userIdle: Double, quiet: Bool, buttonDown: Bool = false) {
         self.now = now; self.dt = dt; self.cursor = cursor; self.cursorVel = cursorVel; self.userIdle = userIdle; self.quiet = quiet
+        self.buttonDown = buttonDown
     }
 }
 
@@ -108,6 +111,7 @@ public final class Fox {
     public func release(velocity: CGVector) {
         guard motion == .held else { return }
         motion = .fall
+        chaseCooldown = now + 4  // a little dizzy after being carried
         vel = CGVector(dx: max(-1600, min(1600, velocity.dx)), dy: max(-1600, min(1600, velocity.dy)))
         if abs(vel.dx) > 600 || abs(vel.dy) > 600 { show(.exclaim, for: 1) }
     }
@@ -371,6 +375,13 @@ public final class Fox {
                 chasing = false; chaseCooldown = now + 2
                 return
             }
+        }
+
+        // The user is busy dragging something: don't chase, just watch (and ride, if it's her window).
+        if inp.buttonDown {
+            if chasing { chasing = false; goal = nil; chaseCooldown = now + 2 }
+            if goal == nil && activity == .none && motion == .ground { facing = inp.cursor.x > pos.x ? 1 : -1 }
+            return
         }
 
         // Crouch, then pounce on a resting cursor.

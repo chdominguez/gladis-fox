@@ -125,6 +125,20 @@ final class FoxTests: XCTestCase {
         XCTAssertEqual(fox.support, .floor(0))
     }
 
+    func testDoesNotChaseWhileUserDrags() {
+        let w = World(screens: [screen], windows: [])
+        let fox = Fox(at: CGPoint(x: 500, y: 10))
+        var t = 0.0
+        run(fox, w, seconds: 1, t0: &t)
+        let x = fox.pos.x
+        for i in 0..<120 {  // cursor dragging back and forth right next to her
+            t += 1.0 / 60
+            fox.tick(Inputs(now: t, dt: 1.0 / 60, cursor: CGPoint(x: x + 150 + CGFloat(i % 20) * 5, y: 60), cursorVel: CGVector(dx: 300, dy: 0),
+                            userIdle: 0, quiet: false, buttonDown: true), world: w)
+        }
+        XCTAssertEqual(fox.pos.x, x, accuracy: 1)
+    }
+
     func testTaskReachesCursorOnAnotherWindow() {
         let a = WindowInfo(id: 1, frame: CGRect(x: 100, y: 0, width: 400, height: 140), owner: "A")
         let b = WindowInfo(id: 2, frame: CGRect(x: 700, y: 0, width: 500, height: 520), owner: "B")

@@ -183,7 +183,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         fox.mischief = settings.mischief
-        fox.tick(Inputs(now: now, dt: dt, cursor: m, cursorVel: mouseVel, userIdle: userIdle, quiet: settings.quietNow), world: world)
+        fox.tick(Inputs(now: now, dt: dt, cursor: m, cursorVel: mouseVel, userIdle: userIdle, quiet: settings.quietNow,
+                        buttonDown: NSEvent.pressedMouseButtons != 0 && !pressed), world: world)
         tickJobs(now)
 
         // Draw

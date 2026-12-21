@@ -141,13 +141,18 @@ struct PixelButton: View {
     }
 }
 
+/// Buttons in the bubble must work on the first click, even when the bubble isn't key yet.
+final class FirstClickHostingView<V: View>: NSHostingView<V> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// The bubble window. It can become key (for typing) without activating the app.
 final class BubblePanel: NSPanel {
     let model = BubbleModel()
-    private let host: NSHostingView<BubbleView>
+    private let host: FirstClickHostingView<BubbleView>
 
     init() {
-        host = NSHostingView(rootView: BubbleView(model: model))
+        host = FirstClickHostingView(rootView: BubbleView(model: model))
         super.init(contentRect: CGRect(x: 0, y: 0, width: 220, height: 80), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false; backgroundColor = .clear; hasShadow = true
         level = .floating + 1
