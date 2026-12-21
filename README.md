@@ -6,6 +6,8 @@
 
 Kit walks along the tops of your windows, the Dock and the menu bar. She jumps between windows, climbs their sides, rides along when you drag a window, and falls when you close it. She chases your cursor, pounces on it when it stops, purrs when you pet her, and sleeps in her little den in the corner of the screen.
 
+<p align="center"><img src="docs/demo.gif" alt="Kit chasing the cursor, being grabbed and tossed onto windows, and riding a window while it's dragged"></p>
+
 She's also the mascot of Gladis, a personal agent: any agent or script can tell her to **say** something, **ask** you a question and wait for the answer, or **go find you**. All of that goes through a small CLI, locally or over SSH.
 
 ```sh
@@ -22,6 +24,7 @@ $ fox ask "Deploy to production?" --options "Ship it,Not yet"
   - She jumps back if it rushes at her.
   - Wiggling the cursor over her pets her (hearts).
   - You can drag her by the scruff and throw her.
+  - While you hold a mouse button (dragging a window, selecting text) she stops chasing, so she rides any window you drag.
   - *Mischief mode* (off by default) lets her carry the cursor a little after a pounce.
 - **Has a home.** A den in the bottom-left corner with a lamp and a mailbox. She naps there, sleeps when you're away or during quiet hours, and windows cover her inside it just like the desktop.
 - **Talks for your agent.** Speech bubbles with buttons or a text field. Requests queue up, and answers come back as JSON. A message you never read goes to her mailbox.
