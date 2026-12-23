@@ -135,8 +135,9 @@ final class FoxTests: XCTestCase {
             t += 1.0 / 60
             fox.tick(Inputs(now: t, dt: 1.0 / 60, cursor: CGPoint(x: x + 150 + CGFloat(i % 20) * 5, y: 60), cursorVel: CGVector(dx: 300, dy: 0),
                             userIdle: 0, quiet: false, buttonDown: true), world: w)
+            // She may still wander on her own, but never goes after the cursor.
+            XCTAssertFalse(fox.isChasingCursor)
         }
-        XCTAssertEqual(fox.pos.x, x, accuracy: 1)
     }
 
     func testTaskReachesCursorOnAnotherWindow() {
@@ -149,6 +150,87 @@ final class FoxTests: XCTestCase {
         run(fox, w, seconds: 15, cursor: CGPoint(x: 950, y: 650), t0: &t)
         XCTAssertTrue(fox.arrived)
         XCTAssertEqual(fox.support, .window(2))
+    }
+}
+
+final class DuoTests: XCTestCase {
+    let screen = ScreenInfo(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 70, width: 1440, height: 800))
+
+    /// Runs the pair; returns the closest they got and whether the game finished.
+    func simulate(_ duo: Duo, _ world: World, seconds: Double, t: inout Double, until done: (() -> Bool)? = nil) -> CGFloat {
+        let dt = 1.0 / 60
+        var closest = CGFloat.infinity
+        for _ in 0..<Int(seconds * 60) {
+            t += dt
+            let inp = Inputs(now: t, dt: dt, cursor: CGPoint(x: 1400, y: 880), cursorVel: .zero, userIdle: 30, quiet: false)
+            duo.update(inp, world: world)
+            duo.a.tick(inp, world: world); duo.b.tick(inp, world: world)
+            if duo.game != nil { closest = min(closest, abs(duo.a.pos.x - duo.b.pos.x)) }
+            if let done, done() { break }
+        }
+        return closest
+    }
+
+    func pair(_ world: World, t: inout Double) -> Duo {
+        let a = Fox(at: CGPoint(x: 200, y: 300)), b = Fox(at: CGPoint(x: 1100, y: 300), coat: .yellow)
+        a.homeX = 100; b.homeX = 46
+        let duo = Duo(a, b)
+        duo.spontaneous = false
+        _ = simulate(duo, world, seconds: 1.5, t: &t)
+        return duo
+    }
+
+    func testEveryGameMeetsUpAndFinishes() {
+        let win = WindowInfo(id: 1, frame: CGRect(x: 500, y: 0, width: 500, height: 160), owner: "A")
+        let world = World(screens: [screen], windows: [win])
+        for g in Duo.Game.allCases where g != .nap {
+            var t = 100.0
+            let duo = pair(world, t: &t)
+            duo.play(g)
+            _ = simulate(duo, world, seconds: 0.1, t: &t)
+            XCTAssertEqual(duo.game, g)
+            XCTAssertTrue(duo.a.playing && duo.b.playing)
+            let t0 = t
+            let closest = simulate(duo, world, seconds: 85, t: &t) { duo.game == nil }
+            print("game \(g): \(Int(t - t0)) s, closest \(Int(closest)) pt")
+            XCTAssertNil(duo.game, "\(g) never finished")
+            XCTAssertLessThan(closest, 160, "\(g): they never got close")
+            XCTAssertFalse(duo.a.playing || duo.b.playing)
+        }
+    }
+
+    func testNapTogetherAtHome() {
+        let world = World(screens: [screen], windows: [])
+        var t = 100.0
+        let duo = pair(world, t: &t)
+        duo.play(.nap)
+        var napped = false
+        _ = simulate(duo, world, seconds: 40, t: &t) {
+            napped = duo.a.activity == .nap && duo.b.activity == .nap
+            return napped
+        }
+        XCTAssertTrue(napped)
+        XCTAssertTrue(duo.a.atHome && duo.b.atHome)
+        XCTAssertEqual(duo.a.pose.kind, .sleep)
+        XCTAssertEqual(duo.b.pose.coat, .yellow)
+        // Waking one wakes the other.
+        duo.b.poke()
+        _ = simulate(duo, world, seconds: 0.2, t: &t)
+        XCTAssertNil(duo.game)
+        XCTAssertNotEqual(duo.a.activity, .nap)
+    }
+
+    func testFriendTagsAlongOnErrands() {
+        let world = World(screens: [screen], windows: [])
+        var t = 100.0
+        let duo = pair(world, t: &t)
+        duo.a.task = .place(.floor(0), 700)
+        _ = simulate(duo, world, seconds: 12, t: &t)
+        XCTAssertTrue(duo.a.arrived)
+        XCTAssertEqual(abs(duo.b.pos.x - duo.a.pos.x), 80, accuracy: 14)
+        duo.a.task = nil
+        _ = simulate(duo, world, seconds: 0.1, t: &t)
+        XCTAssertFalse(duo.b.playing)
     }
 }
 

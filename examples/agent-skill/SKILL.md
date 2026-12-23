@@ -33,8 +33,31 @@ Every command prints **one JSON line**. Exit codes: 0 = ok, 3 = timeout, 2 = the
 
 Over SSH the text goes through two shells: wrap the remote command in single quotes and the text in double quotes, and avoid `'` in the text.
 
+## Her friend
+
+Kit can have a friend: Sunny, a yellow fox who lives in the den with her. They greet each other, play tag, leapfrog, chat in emotes, go for walks and nap together. When Kit runs an errand, Sunny tags along and sits beside her. Only Kit carries messages.
+
+| Command | What happens | Reply |
+|---|---|---|
+| `fox friend on` / `off` | Invite Sunny over, or say bye | `{"status":"ok","friend":"fall"}` |
+| `fox play [greet\|chase\|leapfrog\|chat\|walk\|nap]` | They play together (random game if none given). Errors if there's no friend or it's quiet hours | `{"status":"ok"}` |
+
+`fox status` also reports `friend` (her state, or absent if she's not over) and `game` (what they're playing). This is for fun: don't start games unless asked.
+
+## The garden
+
+The foxes keep a small vegetable garden by the den. It belongs to the user: look, but only sow when they ask.
+
+| Command | What happens | Reply |
+|---|---|---|
+| `fox farm` | Plots, pantry, coins, friendship level, weather and how each fox feels (0 to 100) | `{"status":"ok","farm":{...}}` |
+| `fox plant radish` | Sows in the first free plot. Other crops need a seed | `{"status":"ok","farm":{...}}`, or an error such as `no seeds of that kind` |
+| `fox focus 25` / `stop` | Starts or stops focus time: the foxes nap and the user works. Only when they ask | `{"status":"ok","farm":{...}}` |
+
+`farm` also has the day's `wishes`, `trip_back_in_s` while a fox is on a trip, and `focus_left_s` during focus time. If Kit is on a trip (`"state":"travelling"`), send messages as usual: she comes back for them.
+
 ## Etiquette
-- Check `fox status` first. If `quiet` is true (quiet hours), only speak for something urgent. If `user_idle_s` is large, they're away: use `find-me` or another channel rather than `ask`.
+- Check `fox status` first. If `quiet` is true (quiet hours or focus time), only speak for something urgent. If `user_idle_s` is large, they're away: use `find-me` or another channel rather than `ask`.
 - Keep bubbles to one or two sentences. At most a few messages an hour unless they asked for updates.
 - Use `ask` only when you need a decision, and pass `--options` when the answers are known.
 - Never put secrets in a bubble.

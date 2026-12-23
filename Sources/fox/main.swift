@@ -18,7 +18,16 @@ usage: fox <command> [options]
   goto --app NAME | --screen N | --home go stand on a window of that app, a screen (1-based), or home
   home                                  go home
   emote wave|happy|sleepy|think|heart|music|question|exclaim
-  sleep | wake                          put her to bed / wake her
+  sleep | wake                          put her (and her friend) to bed / wake them
+  friend on|off                         invite or say bye to Sunny, the yellow fox who lives with her
+  play [greet|chase|leapfrog|chat|walk|nap]
+                                        the two foxes play together (random game if none given)
+  farm [open [TAB]]                     the garden: plots, pantry, coins and how the foxes feel
+                                        (open: also open its panel; TAB is today, garden, den,
+                                        trips, shop, bag or album)
+  plant CROP                            sow CROP in the first free plot (radish is always free)
+  focus [MINUTES|stop]                  the foxes nap while the user works, then bring a reward
+                                        (default 25)
   status                                where she is, what she's doing, user idle time, quiet hours
   cancel                                drop everything queued and close any bubble
 """
@@ -52,7 +61,7 @@ while i < args.count {
 if !words.isEmpty {
     if cmd == "emote" { req.emote = words.joined(separator: " ") } else { req.text = words.joined(separator: " ") }
 }
-let known = ["say", "ask", "find-me", "goto", "home", "emote", "sleep", "wake", "status", "cancel", "come"]
+let known = ["say", "ask", "find-me", "goto", "home", "emote", "sleep", "wake", "status", "cancel", "come", "friend", "play", "farm", "plant", "focus"]
 guard known.contains(cmd) else { FileHandle.standardError.write(Data("fox: unknown command \(cmd)\n\n\(usage)\n".utf8)); exit(1) }
 
 func connectSocket() -> Int32? {

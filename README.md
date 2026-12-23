@@ -27,11 +27,49 @@ $ fox ask "Deploy to production?" --options "Ship it,Not yet"
   - While you hold a mouse button (dragging a window, selecting text) she stops chasing, so she rides any window you drag.
   - *Mischief mode* (off by default) lets her carry the cursor a little after a pounce.
 - **Has a home.** A den in the bottom-left corner with a lamp and a mailbox. She naps there, sleeps when you're away or during quiet hours, and windows cover her inside it just like the desktop.
+- **Has a friend (optional).** Turn on *Sunny, the yellow fox* in the menu (or `fox friend on`) and she moves in. See [Two foxes](#two-foxes).
 - **Talks for your agent.** Speech bubbles with buttons or a text field. Requests queue up, and answers come back as JSON. A message you never read goes to her mailbox.
 - **Original pixel art, drawn in code.** Every pose comes from a small rig drawn at low resolution, then pixelated and outlined. There are two styles (cozy and flame) and adjustable pixel size.
 - Menu bar only (no Dock icon). No dependencies. No special permissions needed.
 
 <p align="center"><img src="docs/all-poses.png" width="420" alt="All poses"></p>
+
+## Two foxes
+
+<p align="center"><img src="docs/friends.png" alt="Kit and Sunny: a nose boop, play bows, leapfrog, tag, a chat, and a nap in the den"></p>
+
+Kit can share her den with **Sunny**, a yellow fox. Each one still does her own thing: walks your windows, chases the cursor, can be petted, picked up and thrown. Every minute or two, when both are free, they do something together:
+
+- **Say hi.** When they meet, they walk up to each other and boop noses with hearts.
+- **Tag.** One play-bows and dashes off across your windows; the other gives chase. Whoever gets tagged becomes "it".
+- **Leapfrog.** They face off, play-bow, and take turns jumping over each other.
+- **Chat.** They sit nose to nose and trade little emotes.
+- **Walk.** One leads a stroll to another window and the other trots behind, then they sit and enjoy the view.
+- **Nap together.** Both go home and curl up nose to nose in the den. Wake one and the other wakes too.
+
+When Kit runs an errand for your agent, Sunny tags along and sits next to her while she talks. Only Kit carries messages. Start a game from the menu (*Play together*) or with `fox play`.
+
+## The garden and the den
+
+Next to the den there's a little vegetable garden, and it's a game you can play for a minute at a time. Nothing dies, nothing is lost, missing a day costs nothing, and it never interrupts you.
+
+<p align="center"><img src="docs/game.png" alt="The den as a burrow, cottage and treehouse, postcards from trips, the garden with a visiting badger, and the icons"></p>
+
+Click the basket to open the panel. Every part of it is also in the menu bar menu.
+
+- **Today.** Three small wishes from the foxes, with coins for each and a bonus for all three. Ones you finish but forget to collect are paid overnight.
+- **Garden.** Click an empty plot and choose a seed. Crops take from 30 minutes (radish, always free) to a day, and keep growing while the app is closed. When the foxes have nothing else to do they water and harvest, or you can click a plot yourself.
+- **Den.** Build the burrow up into a **cottage** and then a **treehouse**. It has up to six spots, with two furnishings to choose from for each. A comfier den means better naps and more guests.
+- **Trips.** Pack a snack and a fox goes off for half an hour to four hours, then brings back a postcard, a souvenir and coins. A lucky charm decides where. If your agent needs Kit while she's away, she pops back to deliver the message and then carries on.
+- **Shop.** Seeds, plots, clothes, furnishings, and upgrades that help: compost, a sprinkler, a beehive, a bird bath.
+- **Bag.** Give treats, sell goods, and choose who wears what.
+- **Album.** Six postcards, twelve souvenirs, eight garden guests and sixteen stickers. Guests come for different things (an owl wants a lantern and the night, a frog wants rain). Click one to say hello. After three visits it leaves a keepsake.
+
+**Focus together** (15, 25 or 50 minutes): the foxes go home and nap while you work, with the time left in the menu bar. When it's over Kit brings you coins and maybe a seed. Messages from your agent still come through, and `fox status` reports `quiet` so agents know to hold back.
+
+They also have needs (food, energy, fun and love) that change what they do: a hungry fox gets a snack from the pantry, a tired one naps, a lonely one sits near your cursor. Seasons follow the calendar, showers water everything (the weather is make-believe, nothing is looked up online), and a crow sits on your plants until a fox chases it off.
+
+Your agent's errands always come first. Turn the garden off with *Show the garden* in the menu. It's saved in `~/Library/Application Support/GladisFox/farm.json`.
 
 ## Requirements
 
@@ -56,6 +94,11 @@ fox find-me [--timeout S]                  go to the user and wave; waits for th
 fox goto --app NAME | --screen N | --home
 fox emote wave|happy|sleepy|think|heart|music|question|exclaim
 fox sleep | wake | status | cancel
+fox friend on|off                          invite Sunny, the yellow fox, or say bye
+fox play [greet|chase|leapfrog|chat|walk|nap]   the two foxes play together
+fox farm [open [TAB]]                      the garden's state (open: show its panel)
+fox focus [MINUTES|stop]                   focus time: the foxes nap while you work
+fox plant CROP                             sow in the first free plot
 ```
 
 Every command prints one JSON line. Exit codes: `0` ok, `3` timeout, `2` app not reachable, `1` error. If the app isn't running, `fox` starts it.
@@ -76,10 +119,12 @@ Most settings are in the menu. A few are only available through `defaults`:
 
 ```sh
 defaults write io.github.chdominguez.gladisfox name "Kit"        # her name in bubbles
+defaults write io.github.chdominguez.gladisfox friendName "Sunny" # her friend's name
 defaults write io.github.chdominguez.gladisfox style flame       # cozy (default) or flame
 defaults write io.github.chdominguez.gladisfox pixelSize 3       # 2 (default), 3 or 4 points per pixel
 defaults write io.github.chdominguez.gladisfox quietStart -int 23
 defaults write io.github.chdominguez.gladisfox quietEnd -int 8
+defaults write io.github.chdominguez.gladisfox southern -bool true # southern-hemisphere seasons
 ```
 
 Restart the app after changing them.
@@ -92,10 +137,17 @@ Sources/FoxCore/     pure logic, unit tested
   World.swift        window/screen rects -> walkable platforms (with occlusion)
   Navigator.swift    route finding: walk, jump, climb, hang, drop
   Fox.swift          physics and behavior (play, naps, errands)
+  Duo.swift          two foxes together: games, tagging along, napping side by side
+  Farm.swift         the garden's rules and save file
+  Adventures.swift   the den, trips, guests, wishes, stickers and focus time
+  Weather.swift      seasons and showers, from the date alone
+  Keeper.swift       chores for idle foxes, and visitors
+  FarmArt.swift      beds, crops, clothes, tools and icons
+  AdventureArt.swift the growing den, guests, postcards and menu icons
   Protocol.swift     JSON request/response shared by the app and the CLI
 Sources/GladisFox/   the app: windows, frame loop, menu, bubbles, socket server
 Sources/fox/         the CLI
-Sources/foxsheet/    renders sprite sheets: `swift run foxsheet out.png [compare]`
+Sources/foxsheet/    renders sprite sheets: `swift run foxsheet out.png [compare|friends|farm|game|sprites|icon]`
 ```
 
 About 30 times a second the app reads on-screen window frames with `CGWindowListCopyWindowInfo` (no Screen Recording permission is needed for frames) and rebuilds the walkable world. The fox is a tiny transparent window that only takes clicks on her own pixels.
@@ -103,6 +155,8 @@ About 30 times a second the app reads on-screen window frames with `CGWindowList
 ```sh
 swift test
 ```
+
+To try a change next to your own foxes, give it another folder: `FOX_HOME=/tmp/fox swift run GladisFox` (and `FOX_HOME=/tmp/fox swift run fox status`).
 
 ## License
 
