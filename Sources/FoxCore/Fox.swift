@@ -63,7 +63,8 @@ public final class Fox {
 
     // Behavior
     public enum Activity: Equatable, Sendable {
-        case none, sit, sleep, nap, stretch, wave, petted, crouch, startled, look, read, emote, waiting
+        case none, sit, sleep, nap, stretch, wave, petted, crouch, startled, look, read, emote, waiting, bow
+        case water, dig, eat
     }
     public private(set) var activity: Activity = .none
     private var activityStart = 0.0, activityUntil = 0.0
@@ -90,7 +91,35 @@ public final class Fox {
     public private(set) var poofed = 0.0
     private var rng = SystemRandomNumberGenerator()
 
-    public init(at p: CGPoint) { pos = p }
+    public var coat: Coat = .orange
+    public var outfit = Outfit()
+    /// What she carries in her mouth.
+    public private(set) var prop: Prop = .none
+    private var propUntil = 0.0
+    public func hold(_ p: Prop, for seconds: Double = .infinity) { prop = p; propUntil = now + seconds }
+
+    /// How she feels, which tilts what she does on her own.
+    public var mood = Needs()
+    /// Things that happened to her since the app last asked.
+    public enum Event: Equatable, Sendable { case petted, pounced, strolled }
+    private var events: [Event] = []
+    public func takeEvents() -> [Event] { defer { events.removeAll() }; return events }
+
+    // Play with another fox (see `Duo`). While `playing`, the Duo steers her: cursor games, naps and wandering
+    // pause, and she walks to `playGoal` (or stays put when it's nil). Errands (`task`) still come first.
+    public var playing = false {
+        didSet {
+            guard playing != oldValue else { return }
+            if playing { chasing = false; napAfterArrival = false; if activity == .crouch { activity = .none } }
+            else { playGoal = nil; playDig = false; goal = nil; running = false; nextIdleDecision = now + Double.random(in: 2...5, using: &rng) }
+        }
+    }
+    public var playGoal: (PlatformKind, CGFloat)?
+    public var playRun = false
+    /// While playing: if there's no way to `playGoal`, dig a shortcut like she does on errands.
+    public var playDig = false
+
+    public init(at p: CGPoint, coat: Coat = .orange) { pos = p; self.coat = coat }
 
     // MARK: Public controls
 
@@ -131,6 +160,40 @@ public final class Fox {
 
     private func wakeIfAsleep() { if activity == .sleep || activity == .nap { setActivity(.stretch, for: 0.8) } }
 
+    public var isMoving: Bool { moving }
+    public var isJumping: Bool { motion == .jump }
+    public var isChasingCursor: Bool { chasing || activity == .crouch }
+
+    /// Standing around with nothing to do: free to play.
+    public var isIdle: Bool {
+        motion == .ground && goal == nil && !moving && !chasing && task == nil && !playing && [.none, .sit, .look].contains(activity)
+    }
+
+    public func wantsSleep(_ inp: Inputs) -> Bool { forcedSleep || inp.quiet || inp.userIdle > 600 }
+
+    public func face(toward x: CGFloat) {
+        guard motion == .ground || motion == .hang, abs(x - pos.x) > 1 else { return }
+        facing = x > pos.x ? 1 : -1
+    }
+
+    /// A leap along the platform she's standing on (leapfrog, a happy hop).
+    public func leap(to x: CGFloat, height: CGFloat) {
+        guard motion == .ground, let k = support, let seg = lastWorld?.segment(k, at: pos.x, slack: 6) else { return }
+        activity = .none
+        startJump(to: CGPoint(x: seg.clamp(x, inset: 10), y: seg.y), platform: k)
+        jH = height
+    }
+
+    /// Drop from the menu bar.
+    public func letGo() { if motion == .hang { startFall() } }
+
+    /// Amble somewhere on her own (e.g. to make room for her friend).
+    public func stroll(to k: PlatformKind, x: CGFloat) {
+        guard task == nil, !playing, motion == .ground else { return }
+        goal = (k, x); running = false; activity = .none
+        nextIdleDecision = now + Double.random(in: 3...6, using: &rng)
+    }
+
     public func teleport(to p: CGPoint) {
         pos = p; motion = .fall; vel = .zero; support = nil
     }
@@ -141,6 +204,7 @@ public final class Fox {
         now = inp.now
         let dt = min(inp.dt, 1.0 / 20)
         if emote != .none && now > emoteUntil { emote = .none }
+        if prop != .none && now > propUntil { prop = .none }
         if cursorCarry != nil && now > carryUntil { cursorCarry = nil }
         trackCursor(inp)
 
@@ -337,7 +401,14 @@ public final class Fox {
             return
         }
 
-        let wantsSleep = forcedSleep || inp.quiet || inp.userIdle > 600
+        if playing {
+            chasing = false
+            goal = playGoal
+            running = playRun
+            return
+        }
+
+        let wantsSleep = self.wantsSleep(inp)
         if wantsSleep {
             chasing = false
             if atHome { if activity != .sleep { setActivity(.sleep, for: .infinity) }; goal = nil } else { goal = (.floor(homeScreen), homeX); running = false }
@@ -357,6 +428,7 @@ public final class Fox {
         if reversals.count >= 3, motion == .ground {
             reversals.removeAll()
             setActivity(.petted, for: 2.6); goal = nil; chasing = false
+            events.append(.petted)
             return
         }
         if activity == .petted { return }
@@ -390,6 +462,7 @@ public final class Fox {
             if now >= activityUntil {
                 activity = .none
                 pounceCooldown = now + 6
+                events.append(.pounced)
                 startJump(to: crouchTarget, platform: nil, pounce: true)
                 chasing = false; chaseCooldown = now + 4
             }
@@ -419,7 +492,7 @@ public final class Fox {
             }
             return
         }
-        if now > chaseCooldown, now - lastCursorMove < 0.8, d < 420, d > 40, motion == .ground {
+        if now > chaseCooldown, now - lastCursorMove < 0.8, d < (mood.fun < 35 ? 650 : mood.energy < 25 ? 250 : 420), d > 40, motion == .ground {
             chasing = true
             show(.exclaim, for: 0.6)
             return
@@ -430,7 +503,19 @@ public final class Fox {
             facing = inp.cursor.x > pos.x ? 1 : -1
         }
 
-        if goal == nil && activity == .none && now >= nextIdleDecision { pickIdle(world) }
+        if goal == nil && activity == .none && now >= nextIdleDecision { if !followMood(inp, world) { pickIdle(world) } }
+    }
+
+    /// Tired: off to bed for a nap. Lonely: go sit near you. Only sometimes, so she still has a life.
+    private func followMood(_ inp: Inputs, _ world: World) -> Bool {
+        guard Double.random(in: 0...1, using: &rng) < 0.35 else { return false }
+        if mood.energy < 30 {
+            goal = (.floor(homeScreen), homeX); running = false; napAfterArrival = true
+        } else if mood.love < 35, inp.userIdle < 60, abs(inp.cursor.x - pos.x) > 160, let (p, x) = world.target(near: inp.cursor, from: pos.x, gap: 110), !p.isCeiling {
+            goal = (p.kind, x); running = false
+        } else { return false }
+        nextIdleDecision = now + Double.random(in: 4...8, using: &rng)
+        return true
     }
 
     private func pickIdle(_ world: World) {
@@ -443,7 +528,7 @@ public final class Fox {
             let cands = world.platforms.filter { !$0.isCeiling && ($0.screen == si || r < 0.06) }
             if let p = cands.randomElement(using: &rng) {
                 goal = (p.kind, p.clamp(CGFloat.random(in: p.x0...p.x1, using: &rng), inset: 20))
-                running = Double.random(in: 0...1, using: &rng) < 0.2
+                running = mood.energy > 30 && Double.random(in: 0...1, using: &rng) < 0.2
             }
         } else if r < 0.46, let c = world.segment(.ceiling(si), near: pos.x) {
             goal = (c.kind, c.clamp(pos.x + CGFloat.random(in: -300...300, using: &rng), inset: 30))
@@ -476,9 +561,9 @@ public final class Fox {
         let tx = target.clamp(gx, inset: 4)
         guard let move = Navigator.plan(world, on: on, x: pos.x, goal: target, goalX: tx) else {
             noPath += dt
-            if noPath > (task != nil ? 1.2 : 0.6) {
+            if noPath > (task != nil || playDig ? 1.2 : 0.6) {
                 noPath = 0
-                if task != nil {
+                if task != nil || playDig {
                     // Dig a shortcut: poof and appear there.
                     poofed = now
                     land(on: target, x: tx)
@@ -492,10 +577,10 @@ public final class Fox {
         case .arrive:
             arrived = true
             goal = nil
-            if task == nil {
+            if task == nil && !playing {
                 if napAfterArrival { napAfterArrival = false; setActivity(.nap, for: Double.random(in: 20...45, using: &rng)) }
                 else if motion == .hang { setActivity(.none, for: Double.random(in: 2...5, using: &rng)) }
-                else { setActivity(.sit, for: Double.random(in: 2...6, using: &rng)) }
+                else { setActivity(.sit, for: Double.random(in: 2...6, using: &rng)); events.append(.strolled) }
             }
         case .walk(let x):
             let speed = motion == .hang ? Fox.hangSpeed : (running ? Fox.runSpeed : Fox.walkSpeed)
@@ -528,7 +613,7 @@ public final class Fox {
     public var pose: Pose {
         let f10 = Int((now - activityStart) * 10)
         let t10 = Int(now * 10)
-        var p = Pose(kind: .idle, frame: t10 % 600, facing: facing, emote: emote)
+        var p = Pose(kind: .idle, frame: t10 % 600, facing: facing, emote: emote, coat: coat, outfit: outfit, prop: prop)
         switch motion {
         case .held: p.kind = .held; p.frame = t10 % 20
         case .jump:
@@ -553,6 +638,10 @@ public final class Fox {
                 case .crouch: p.kind = .crouch; p.frame = f10 % 4
                 case .startled: p.kind = .startled
                 case .read: p.kind = .read; p.frame = t10 % 600
+                case .bow: p.kind = .bow; p.frame = t10 % 600
+                case .water: p.kind = .water; p.frame = f10 % 8
+                case .dig: p.kind = .dig; p.frame = f10 % 6
+                case .eat: p.kind = .eat; p.frame = f10 % 8
                 }
             }
         }
@@ -565,7 +654,7 @@ public final class Fox {
         if motion != .ground { return motion.rawValue }
         if moving { return running ? "running" : "walking" }
         switch activity {
-        case .none: return chasing ? "playing" : "idle"
+        case .none: return chasing || playing ? "playing" : "idle"
         default: return "\(activity)"
         }
     }

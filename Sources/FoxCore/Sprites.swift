@@ -12,8 +12,14 @@ public enum Emote: String, Hashable, CaseIterable, Sendable {
 }
 
 public enum PoseKind: String, Hashable, CaseIterable, Sendable {
-    case idle, walk, run, jump, fall, startled, sit, sleep, hang, hangMove, climb, held, wave, crouch, stretch, read, happy
+    case idle, walk, run, jump, fall, startled, sit, sleep, hang, hangMove, climb, held, wave, crouch, stretch, read, happy, bow, water, dig, eat
 }
+
+/// Something she carries in her mouth.
+public enum Prop: Hashable, Sendable { case none, can, good(Good) }
+
+/// Fur color. Kit is orange; her friend is yellow.
+public enum Coat: String, Hashable, CaseIterable, Sendable { case orange, yellow }
 
 public struct Pose: Hashable, Sendable {
     public var kind: PoseKind
@@ -22,8 +28,13 @@ public struct Pose: Hashable, Sendable {
     public var eyes: Eyes
     public var emote: Emote
     public var mouth: Bool
-    public init(kind: PoseKind, frame: Int = 0, facing: Int = 1, eyes: Eyes = .open, emote: Emote = .none, mouth: Bool = false) {
-        self.kind = kind; self.frame = frame; self.facing = facing; self.eyes = eyes; self.emote = emote; self.mouth = mouth
+    public var coat: Coat
+    public var outfit: Outfit
+    public var prop: Prop
+    public init(kind: PoseKind, frame: Int = 0, facing: Int = 1, eyes: Eyes = .open, emote: Emote = .none, mouth: Bool = false, coat: Coat = .orange,
+                outfit: Outfit = Outfit(), prop: Prop = .none) {
+        self.outfit = outfit; self.prop = prop
+        self.kind = kind; self.frame = frame; self.facing = facing; self.eyes = eyes; self.emote = emote; self.mouth = mouth; self.coat = coat
     }
 }
 
@@ -137,6 +148,9 @@ struct Rig {
     var earsBack = false
     var scroll = false
     var tailFront = false
+    var outfit = Outfit()
+    var prop = Prop.none
+    var pour: Int?
 
     static func standingLegs(_ a: [CGFloat] = [0, 0, 0, 0], len: CGFloat = 8.5, hipY: CGFloat = 11) -> [Leg] {
         [Leg(hip: CGPoint(x: 15.5, y: hipY), angle: a[0], len: len, far: true),
@@ -155,10 +169,15 @@ public struct Look: Sendable {
 public enum FoxArt {
     /// Which fox: the round cozy kit, or the sleek flame fox.
     nonisolated(unsafe) public static var style: FoxStyle = .cozy { didSet { if style != oldValue { lock.lock(); cache.removeAll(); lock.unlock() } } }
-    static var L: Look {
-        switch style {
-        case .cozy: Look(body: Palette.orange, bodyDark: Palette.orangeDark, light: Palette.cream, tip: Palette.white, ink: Palette.dark, blush: Palette.blush, sock: Palette.sock)
-        case .flame: Look(body: Palette.c(0xE2521D), bodyDark: Palette.c(0xB0301A), light: Palette.c(0xFFC94A), tip: Palette.c(0xFFE07A), ink: Palette.c(0x4A160C), blush: Palette.blush, sock: Palette.c(0x7A2412))
+    /// The coat being drawn right now (set by `render`, which runs under the cache lock).
+    nonisolated(unsafe) static var coat: Coat = .orange
+    static var L: Look { look(style, coat) }
+    public static func look(_ style: FoxStyle, _ coat: Coat) -> Look {
+        switch (style, coat) {
+        case (.cozy, .orange): Look(body: Palette.orange, bodyDark: Palette.orangeDark, light: Palette.cream, tip: Palette.white, ink: Palette.dark, blush: Palette.blush, sock: Palette.sock)
+        case (.cozy, .yellow): Look(body: Palette.c(0xF5C03A), bodyDark: Palette.c(0xD9961E), light: Palette.cream, tip: Palette.white, ink: Palette.dark, blush: Palette.c(0xF59A8A), sock: Palette.c(0x6E4524))
+        case (.flame, .orange): Look(body: Palette.c(0xE2521D), bodyDark: Palette.c(0xB0301A), light: Palette.c(0xFFC94A), tip: Palette.c(0xFFE07A), ink: Palette.c(0x4A160C), blush: Palette.blush, sock: Palette.c(0x7A2412))
+        case (.flame, .yellow): Look(body: Palette.c(0xF0AE1E), bodyDark: Palette.c(0xC97A14), light: Palette.c(0xFFE58A), tip: Palette.c(0xFFF6C2), ink: Palette.c(0x4A2A0C), blush: Palette.blush, sock: Palette.c(0x7A4A12))
         }
     }
     /// Rig units per canvas pixel and the canvas size. One canvas pixel is one "art pixel".
@@ -226,7 +245,7 @@ public enum FoxArt {
             r.head = CGPoint(x: 33, y: 21); r.eyes = .wide
             r.tailBase = CGPoint(x: 13, y: 15); r.tailCtrl = CGPoint(x: 9, y: 23); r.tailTip = CGPoint(x: 6, y: 29)
             r.mouth = true
-        case .sit, .read, .wave, .happy:
+        case .sit, .read, .wave, .happy, .eat:
             let s = sin(f / 40 * tau)
             r.body = CGPoint(x: 21, y: 12); r.bodyAngle = 1.0; r.bodyLen = 17; r.bodyH = 11
             r.head = CGPoint(x: 27.5, y: 25); r.headTilt = 0.05
@@ -238,6 +257,11 @@ public enum FoxArt {
             if pose.kind == .sit, pose.eyes == .open, pose.frame % 41 == 0 { r.eyes = .closed }
             if pose.kind == .happy {
                 r.eyes = .happy; r.head.y += abs(sin(f / 6 * tau)) * 0.8; r.headTilt = 0.15 * sin(f / 12 * tau)
+            }
+            if pose.kind == .eat {
+                let chew = pose.frame % 4 < 2
+                r.head.y -= chew ? 1.2 : 0.4; r.headTilt = chew ? -0.2 : -0.08; r.mouth = chew
+                r.eyes = .happy
             }
             if pose.kind == .wave {
                 r.legs[3] = Leg(hip: CGPoint(x: 27, y: 16), angle: .pi - 0.6 + 0.45 * sin(f / 6 * tau), len: 8, far: false)
@@ -293,6 +317,34 @@ public enum FoxArt {
             r.legs[0].hip.y = 10; r.legs[2].hip.y = 10
             r.tailBase = CGPoint(x: 12, y: 12); r.tailCtrl = CGPoint(x: 7 + w, y: 18); r.tailTip = CGPoint(x: 4 + 2 * w, y: 24)
             if pose.eyes == .open { r.eyes = .wide }
+        case .bow:
+            // Play bow: chest down, rump and tail up, tail wagging. "Let's play!"
+            let w = sin(f / 4 * tau)
+            r.body = CGPoint(x: 21, y: 11); r.bodyAngle = -0.3; r.bodyLen = 21
+            r.head = CGPoint(x: 32.5, y: 10); r.headTilt = 0.1
+            r.legs = [Leg(hip: CGPoint(x: 14.5, y: 13), angle: -0.15, len: 10.5, far: true),
+                      Leg(hip: CGPoint(x: 27, y: 8), angle: 1.35, len: 8.5, far: true),
+                      Leg(hip: CGPoint(x: 17, y: 13), angle: 0.1, len: 10.5, far: false),
+                      Leg(hip: CGPoint(x: 28, y: 7), angle: 1.45, len: 8.5, far: false)]
+            r.tailBase = CGPoint(x: 12, y: 17); r.tailCtrl = CGPoint(x: 8 + 2 * w, y: 24); r.tailTip = CGPoint(x: 6 + 4 * w, y: 30)
+            if pose.eyes == .open { r.eyes = .wide }
+            r.mouth = true
+        case .water:
+            // Leaning over with the watering can in her mouth.
+            r.legs = Rig.standingLegs()
+            r.bodyAngle = -0.06; r.head.y -= 1.5; r.headTilt = -0.12
+            r.tailTip.y += sin(f / 8 * tau) * 1.5
+            r.pour = pose.frame
+        case .dig:
+            // Chest down, front paws going.
+            let p = f / 6 * tau
+            r.body = CGPoint(x: 21, y: 11.5); r.bodyAngle = -0.25; r.bodyLen = 21
+            r.head = CGPoint(x: 32.5, y: 12.5 + sin(p * 2) * 0.6); r.headTilt = -0.3
+            r.legs = [Leg(hip: CGPoint(x: 14.5, y: 13), angle: -0.1, len: 10.5, far: true),
+                      Leg(hip: CGPoint(x: 27, y: 9), angle: 0.7 + 0.5 * sin(p), len: 7.5, far: true),
+                      Leg(hip: CGPoint(x: 17, y: 13), angle: 0.1, len: 10.5, far: false),
+                      Leg(hip: CGPoint(x: 28.5, y: 9), angle: 0.7 - 0.5 * sin(p), len: 7.5, far: false)]
+            r.tailBase = CGPoint(x: 12, y: 16); r.tailCtrl = CGPoint(x: 7, y: 21); r.tailTip = CGPoint(x: 5 + 2 * sin(p), y: 27)
         case .stretch:
             r.body = CGPoint(x: 21, y: 11); r.bodyAngle = -0.3; r.bodyLen = 22
             r.head = CGPoint(x: 33, y: 9); r.headTilt = -0.1
@@ -303,11 +355,14 @@ public enum FoxArt {
             r.tailBase = CGPoint(x: 12, y: 17); r.tailCtrl = CGPoint(x: 8, y: 25); r.tailTip = CGPoint(x: 5, y: 31)
             r.eyes = .closed; r.mouth = true
         }
+        r.outfit = pose.outfit; r.prop = pose.prop
         if style == .flame { r.bodyH *= 0.82; r.bodyLen += 1.5; r.head.x += 0.5 }
         return r
     }
 
     static func render(_ pose: Pose) -> Sprite {
+        coat = pose.coat
+        defer { coat = .orange }
         let cv = Canvas(w: canvasW, h: canvasH)
         let ctx = cv.ctx
         ctx.saveGState()
@@ -332,7 +387,9 @@ public enum FoxArt {
         let front = CGPoint(x: r.body.x + cos(r.bodyAngle) * r.bodyLen * 0.32, y: r.body.y + sin(r.bodyAngle) * r.bodyLen * 0.32)
         cv.line(front, CGPoint(x: r.head.x - 1, y: r.head.y - 1), 7, L.body)
         cv.ellipse(front.x + 1.5, front.y - 0.5, 5, 6, L.light)
+        if r.outfit.neck == .scarf { drawScarf(from: front, to: r.head, cv) }
         drawHead(r, cv)
+        if r.outfit.neck == .bowTie { drawBowTie(from: front, to: r.head, cv) }
         if r.tailFront { drawTail(r, cv) }
         if r.scroll {
             cv.rect(32, 13, 7, 8, Palette.paper)
@@ -408,7 +465,9 @@ public enum FoxArt {
         // Blush
         if !flame { cv.rect(3.6, -2.2, 1.6, 0.8, L.blush) }
         if r.mouth { cv.rect(7, -3.6, 1.8, 1, L.ink) }
+        drawHeadwear(r, cv)
         ctx.restoreGState()
+        if r.prop != .none { drawProp(r, cv) }
     }
 
     /// Flame-shaped tail: tapered to a point, layered red, orange and gold.
@@ -476,8 +535,15 @@ public enum FoxArt {
     public static let denBed = CGPoint(x: 40, y: 1)
     public static let denMailbox = CGRect(x: 64, y: 0, width: 16, height: 26)
 
-    public static func den(flagUp: Bool, lampOn: Bool) -> Sprite {
-        let cv = Canvas(w: denW, h: denH)
+    public static func den(flagUp: Bool, lampOn: Bool) -> Sprite { den(DenScene(flagUp: flagUp, lampOn: lampOn)) }
+
+    public static func den(_ s: DenScene) -> Sprite {
+        let flagUp = s.flagUp, lampOn = s.lampOn
+        let cv = Canvas(w: denW, h: denHeight(s.tier))
+        // Upper floors stand behind the mound, so the entrance stays the same.
+        if s.tier == .treehouse { drawTree(s, cv) }
+        if s.tier.rawValue >= DenTier.cottage.rawValue { drawCottage(s, cv) }
+        if s.tier == .treehouse { drawTreehouse(s, cv) }
         // Mound
         cv.ellipse(40, 0, 66, 62, Palette.grass)
         for (x, y) in [(20, 10), (27, 22), (51, 24), (60, 12), (33, 27), (45, 15), (16, 4), (64, 5)] {
@@ -510,6 +576,7 @@ public enum FoxArt {
         } else {
             cv.rect(77, 14, 1, 2, Palette.dark); cv.rect(78, 14, 2, 2, Palette.lamp)
         }
+        drawDoorAndYard(s, cv)
         cv.outline()
         if lampOn {
             cv.ellipse(7, 29, 16, 16, Palette.c(0xFFD27A, 0.22))
@@ -519,7 +586,9 @@ public enum FoxArt {
     }
 
     /// Small fox head for the menu bar.
-    public static func headIcon() -> Sprite {
+    public static func headIcon(_ c: Coat = .orange) -> Sprite {
+        lock.lock(); defer { lock.unlock() }
+        coat = c
         let cv = Canvas(w: 26, h: 22)
         var r = Rig()
         r.head = CGPoint(x: 7.5, y: 6.5)
@@ -528,6 +597,34 @@ public enum FoxArt {
         drawHead(r, cv)
         cv.ctx.restoreGState()
         cv.outline()
+        return cv.sprite()
+    }
+
+    /// The app icon's picture: Kit on a sunny hill, always in her cozy orange coat. Fills its whole square.
+    public static func appIcon() -> Sprite {
+        lock.lock(); defer { lock.unlock() }
+        coat = .orange
+        let n = 64
+        let cv = Canvas(w: n, h: n)
+        cv.rect(0, 0, 64, 64, Palette.c(0xA9DCF5))
+        cv.rect(0, 0, 64, 34, Palette.c(0xC9EAF8))
+        cv.ellipse(50, 51, 13, 13, Palette.c(0xFFDF7E))
+        cv.ellipse(10, 46, 14, 5, Palette.white); cv.ellipse(14, 49, 8, 6, Palette.white)
+        cv.ellipse(54, 6, 60, 36, Palette.c(0x9CCB7C))
+        cv.ellipse(12, 0, 76, 32, Palette.grass)
+        // Kit from the chest up, on her own layer so the outline follows her shape.
+        let kit = Canvas(w: n, h: n)
+        kit.poly([CGPoint(x: 15, y: 34), CGPoint(x: 38, y: 34), CGPoint(x: 41, y: 12), CGPoint(x: 43, y: -2), CGPoint(x: 7, y: -2), CGPoint(x: 9, y: 14)], L.body)
+        kit.poly([CGPoint(x: 26, y: 26), CGPoint(x: 38, y: 26), CGPoint(x: 41, y: 13), CGPoint(x: 37, y: 3), CGPoint(x: 30, y: 9)], L.light)
+        var r = Rig()
+        r.head = CGPoint(x: 9.8, y: 12.6)
+        kit.ctx.saveGState()
+        kit.ctx.scaleBy(x: 2.6, y: 2.6)
+        drawHead(r, kit)
+        kit.ctx.restoreGState()
+        kit.rect(35, 37, 2, 2, Palette.white)  // a glint in her eye
+        kit.outline()
+        cv.ctx.draw(kit.ctx.makeImage()!, in: CGRect(x: 0, y: 0, width: n, height: n))
         return cv.sprite()
     }
 }

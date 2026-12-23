@@ -24,9 +24,16 @@ extension CGFloat {
 final class Settings {
     let d = UserDefaults.standard
     init() {
-        d.register(defaults: ["name": "Kit", "mischief": false, "sounds": true, "quietEnabled": true, "quietStart": 23, "quietEnd": 8])
+        d.register(defaults: ["name": "Kit", "mischief": false, "sounds": true, "quietEnabled": true, "quietStart": 23, "quietEnd": 8,
+                              "friend": false, "friendName": "Sunny", "garden": true, "farmSpeed": 1.0, "southern": false])
     }
     var name: String { d.string(forKey: "name") ?? "Kit" }
+    var friendName: String { d.string(forKey: "friendName") ?? "Sunny" }
+    var friend: Bool { get { d.bool(forKey: "friend") } set { d.set(newValue, forKey: "friend") } }
+    var garden: Bool { get { d.bool(forKey: "garden") } set { d.set(newValue, forKey: "garden") } }
+    /// Hidden: make the garden's clock run faster (development), and southern-hemisphere seasons.
+    var farmSpeed: Double { max(1, d.double(forKey: "farmSpeed")) }
+    var southern: Bool { d.bool(forKey: "southern") }
     var mischief: Bool { get { d.bool(forKey: "mischief") } set { d.set(newValue, forKey: "mischief") } }
     var sounds: Bool { get { d.bool(forKey: "sounds") } set { d.set(newValue, forKey: "sounds") } }
     var quietEnabled: Bool { get { d.bool(forKey: "quietEnabled") } set { d.set(newValue, forKey: "quietEnabled") } }
@@ -40,19 +47,42 @@ final class Settings {
     }
 }
 
+/// One fox on screen: her brain plus her little window.
+final class FoxBody {
+    let fox: Fox
+    let panel: SpritePanel
+    let view: SpriteView
+    var pressed = false
+    var pressPoint = CGPoint.zero
+    init(_ fox: Fox) {
+        self.fox = fox
+        let size = CGSize(width: CGFloat(FoxArt.canvasW) * AppController.scale, height: CGFloat(FoxArt.canvasH) * AppController.scale)
+        panel = SpritePanel(size: size, level: .floating)
+        view = SpriteView(frame: CGRect(origin: .zero, size: size))
+        panel.contentView = view
+    }
+}
+
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static var scale: CGFloat { CGFloat(FoxArt.pixelSize) }  // points per canvas pixel
+    /// With a friend over, the two beds in the den (relative to the den's bed spot): nose to nose, tails out.
+    static let kitBedShift: CGFloat = 22, friendBedOffset: CGFloat = -46
 
     let settings = Settings()
-    var fox: Fox!
+    var kit: FoxBody!
+    var fox: Fox { kit.fox }
+    var friend: FoxBody?
+    var duo: Duo?
+    /// The foxes on screen: everyone except the one on a trip.
+    var bodies: [FoxBody] { ([kit] + (friend.map { [$0] } ?? [])).filter { $0 !== awayBody } }
+    var awayBody: FoxBody?
+    var anyPressed: Bool { bodies.contains { $0.pressed } }
     var world = World(screens: [], windows: [])
-
-    let foxPanel = SpritePanel(size: CGSize(width: CGFloat(FoxArt.canvasW) * scale, height: CGFloat(FoxArt.canvasH) * scale), level: .floating)
-    let foxView = SpriteView(frame: CGRect(x: 0, y: 0, width: CGFloat(FoxArt.canvasW) * scale, height: CGFloat(FoxArt.canvasH) * scale))
     let denPanel = SpritePanel(size: CGSize(width: CGFloat(FoxArt.denW) * 2, height: CGFloat(FoxArt.denH) * 2),
                                level: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1))
     let denView = SpriteView(frame: CGRect(x: 0, y: 0, width: CGFloat(FoxArt.denW) * 2, height: CGFloat(FoxArt.denH) * 2))
     let bubble = BubblePanel()
+    private(set) lazy var farm = FarmController(self)
     var statusItem: NSStatusItem!
     let server = ControlServer()
     var timer: Timer?
@@ -62,25 +92,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var frameCount = 0
     var lastMouse = NSEvent.mouseLocation
     var mouseVel = CGVector.zero
-    var pressed = false
-    var pressPoint = CGPoint.zero
     var userIdle = 0.0
 
     // MARK: Launch
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        foxPanel.contentView = foxView
         denPanel.contentView = denView
         refreshWorld()
         layoutDen()
         let home = homePoint
-        fox = Fox(at: CGPoint(x: home.x, y: home.y + 300))
+        kit = FoxBody(Fox(at: CGPoint(x: home.x, y: home.y + 300)))
         fox.homeScreen = 0
         fox.homeX = home.x
         fox.mischief = settings.mischief
         denPanel.orderFrontRegardless()
-        foxPanel.orderFrontRegardless()
-        setupMouse()
+        kit.panel.orderFrontRegardless()
+        setupMouse(kit)
+        setupDenMouse()
+        if settings.friend { setFriend(true, greet: false) }
+        farm.start()
         setupStatusItem()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshWorld(); self?.layoutDen()
@@ -92,7 +122,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer = t
     }
 
-    func applicationWillTerminate(_ note: Notification) { unlink(server.path) }
+    func applicationWillTerminate(_ note: Notification) { farm.save(); unlink(server.path) }
 
     var homePoint: CGPoint {
         CGPoint(x: denPanel.frame.minX + FoxArt.denBed.x * 2, y: world.screens.first?.frame.minY ?? 0)
@@ -100,8 +130,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func layoutDen() {
         guard let s = world.screens.first else { return }
-        denPanel.setFrameOrigin(CGPoint(x: s.frame.minX + 16, y: s.frame.minY))
-        if let fox { fox.homeX = homePoint.x }
+        let size = CGSize(width: CGFloat(FoxArt.denW) * 2, height: CGFloat(FoxArt.denHeight(farm.state.den)) * 2)
+        denPanel.setFrame(CGRect(origin: CGPoint(x: s.frame.minX + 16, y: s.frame.minY), size: size), display: true)
+        denView.frame = CGRect(origin: .zero, size: size)
+        if let kit { kit.fox.homeX = homePoint.x + (friend == nil ? 0 : Self.kitBedShift) }
+        friend?.fox.homeX = homePoint.x + Self.friendBedOffset
+    }
+
+    // MARK: Friend
+
+    func setFriend(_ on: Bool, greet: Bool = true) {
+        settings.friend = on
+        if on, friend == nil {
+            let home = homePoint
+            let f = Fox(at: CGPoint(x: home.x + Self.friendBedOffset, y: home.y + 300), coat: .yellow)
+            f.homeScreen = 0
+            f.homeX = home.x + Self.friendBedOffset
+            let body = FoxBody(f)
+            friend = body
+            setupMouse(body)
+            body.panel.orderFrontRegardless()
+            duo = Duo(kit.fox, f)
+            duo?.onFinish = { [weak self] in self?.farm.played($0) }
+            layoutDen()
+            if greet { duo?.play(.greet) }
+        } else if !on, let body = friend {
+            duo?.stop()
+            duo = nil
+            body.panel.orderOut(nil)
+            if awayBody === body { awayBody = nil }
+            friend = nil
+            layoutDen()
+        }
     }
 
     // MARK: World
@@ -183,33 +243,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         fox.mischief = settings.mischief
-        fox.tick(Inputs(now: now, dt: dt, cursor: m, cursorVel: mouseVel, userIdle: userIdle, quiet: settings.quietNow,
-                        buttonDown: NSEvent.pressedMouseButtons != 0 && !pressed), world: world)
+        let inp = Inputs(now: now, dt: dt, cursor: m, cursorVel: mouseVel, userIdle: userIdle, quiet: settings.quietNow || farm.focusing,
+                         buttonDown: NSEvent.pressedMouseButtons != 0 && !anyPressed)
+        if awayBody == nil { duo?.update(inp, world: world) }
+        farm.tick(inp)
+        for b in bodies { b.fox.tick(inp, world: world) }
         tickJobs(now)
 
-        // Draw
-        let sprite = FoxArt.sprite(fox.pose)
-        foxView.sprite = sprite
-        let anchor = fox.motion == .hang ? FoxArt.gripAnchor : FoxArt.feetAnchor
-        let o = CGPoint(x: ((fox.pos.x - anchor.x * Self.scale) * 2).rounded() / 2, y: ((fox.pos.y - anchor.y * Self.scale) * 2).rounded() / 2)
-        if foxPanel.frame.origin != o { foxPanel.setFrameOrigin(o) }
-
-        // Inside her den she belongs to the desktop, so windows cover her like they cover the den.
-        let homeLevel = NSWindow.Level(rawValue: denPanel.level.rawValue + 1)
-        let wantLevel: NSWindow.Level = fox.atHome && (fox.activity == .sleep || fox.activity == .nap) && current == nil ? homeLevel : .floating
-        if foxPanel.level != wantLevel { foxPanel.level = wantLevel; foxPanel.orderFrontRegardless() }
-
-        // Clicks only land on her opaque pixels.
-        let local = CGPoint(x: m.x - foxPanel.frame.minX, y: m.y - foxPanel.frame.minY)
-        let onFox = foxView.hit(local)
-        let wantIgnore = !(onFox || pressed)
-        if foxPanel.ignoresMouseEvents != wantIgnore { foxPanel.ignoresMouseEvents = wantIgnore }
+        for b in bodies { draw(b, mouse: m) }
         let dl = CGPoint(x: m.x - denPanel.frame.minX, y: m.y - denPanel.frame.minY)
         let denIgnore = !denView.hit(dl)
         if denPanel.ignoresMouseEvents != denIgnore { denPanel.ignoresMouseEvents = denIgnore }
 
         // Mischief: she carries the cursor for a moment after pouncing on it.
-        if let c = fox.cursorCarry, !pressed, let h = NSScreen.screens.first?.frame.height {
+        if let c = fox.cursorCarry, awayBody !== kit, !anyPressed, let h = NSScreen.screens.first?.frame.height {
             CGWarpMouseCursorPosition(CGPoint(x: c.x, y: h - c.y))
             CGAssociateMouseAndMouseCursorPosition(1)
         }
@@ -220,55 +267,80 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    var denState: (Bool, Bool)?
+    func draw(_ b: FoxBody, mouse m: CGPoint) {
+        let f = b.fox
+        b.view.sprite = FoxArt.sprite(f.pose)
+        let anchor = f.motion == .hang ? FoxArt.gripAnchor : FoxArt.feetAnchor
+        let o = CGPoint(x: ((f.pos.x - anchor.x * Self.scale) * 2).rounded() / 2, y: ((f.pos.y - anchor.y * Self.scale) * 2).rounded() / 2)
+        if b.panel.frame.origin != o { b.panel.setFrameOrigin(o) }
+
+        // Inside her den she belongs to the desktop, so windows cover her like they cover the den.
+        let homeLevel = NSWindow.Level(rawValue: denPanel.level.rawValue + 1)
+        let busy = b === kit && current != nil
+        let wantLevel: NSWindow.Level = f.atHome && (f.activity == .sleep || f.activity == .nap) && !busy ? homeLevel : .floating
+        if b.panel.level != wantLevel { b.panel.level = wantLevel; b.panel.orderFrontRegardless() }
+
+        // Clicks only land on her opaque pixels.
+        let local = CGPoint(x: m.x - b.panel.frame.minX, y: m.y - b.panel.frame.minY)
+        let wantIgnore = !(b.view.hit(local) || b.pressed)
+        if b.panel.ignoresMouseEvents != wantIgnore { b.panel.ignoresMouseEvents = wantIgnore }
+    }
+
+    var denScene: DenScene?
     func updateDen() {
         let h = Calendar.current.component(.hour, from: Date())
-        let lamp = h >= 18 || h < 8 || fox.activity == .sleep
-        let st = (!mailbox.isEmpty, lamp)
-        if denState?.0 != st.0 || denState?.1 != st.1 || denView.sprite == nil {
-            denState = st
-            denView.sprite = FoxArt.den(flagUp: st.0, lampOn: st.1)
-        }
+        let lamp = h >= 18 || h < 8 || bodies.contains { $0.fox.activity == .sleep }
+        let st = DenScene(tier: farm.state.den, placed: farm.state.placed, flagUp: !mailbox.isEmpty || farm.hasPost, lampOn: lamp)
+        guard st != denScene else { return }
+        if st.tier != denScene?.tier { layoutDen() }
+        denScene = st
+        denView.sprite = FoxArt.den(st)
     }
 
     // MARK: Mouse
 
-    func setupMouse() {
-        foxView.onMouseDown = { [weak self] e in
-            guard let self else { return }
-            if e.type == .rightMouseDown || e.clickCount == 2 { self.popMenu(e); return }
-            self.pressed = true
-            self.pressPoint = NSEvent.mouseLocation
+    func setupMouse(_ b: FoxBody) {
+        let isKit = b === kit
+        b.view.onMouseDown = { [weak self, weak b] e in
+            guard let self, let b else { return }
+            if e.type == .rightMouseDown || e.clickCount == 2 { self.popMenu(e, on: b.view); return }
+            b.pressed = true
+            b.pressPoint = NSEvent.mouseLocation
         }
-        foxView.onMouseDragged = { [weak self] _ in
-            guard let self, self.pressed else { return }
+        b.view.onMouseDragged = { [weak self, weak b] _ in
+            guard let self, let b, b.pressed else { return }
             let m = NSEvent.mouseLocation
-            if self.fox.motion != .held, hypot(m.x - self.pressPoint.x, m.y - self.pressPoint.y) > 4 {
-                self.fox.grab(cursor: m)
-                if self.current != nil, self.bubble.isVisible { self.bubble.orderOut(nil) }
+            if b.fox.motion != .held, hypot(m.x - b.pressPoint.x, m.y - b.pressPoint.y) > 4 {
+                b.fox.grab(cursor: m)
+                if isKit, self.current != nil, self.bubble.isVisible { self.bubble.orderOut(nil) }
             }
         }
-        foxView.onMouseUp = { [weak self] _ in
-            guard let self else { return }
-            self.pressed = false
-            if self.fox.motion == .held {
-                self.fox.release(velocity: self.mouseVel)
-                if self.current != nil, self.bubble.model.onAnswer != nil { self.bubble.orderFrontRegardless() }
+        b.view.onMouseUp = { [weak self, weak b] _ in
+            guard let self, let b else { return }
+            b.pressed = false
+            if b.fox.motion == .held {
+                b.fox.release(velocity: self.mouseVel)
+                if isKit, self.current != nil, self.bubble.model.onAnswer != nil { self.bubble.orderFrontRegardless() }
             } else {
-                self.fox.poke()
+                b.fox.poke()
             }
         }
+    }
+
+    func setupDenMouse() {
         denView.onMouseDown = { [weak self] e in
             guard let self else { return }
             let p = self.denView.convert(e.locationInWindow, from: nil)
             let px = CGPoint(x: p.x / 2, y: p.y / 2)
-            if FoxArt.denMailbox.contains(px) { self.openMailbox() } else if self.fox.atHome { self.fox.wake() }
+            let home = self.bodies.filter { $0.fox.atHome }
+            if FoxArt.denMailbox.contains(px) { self.openMailbox() }
+            else if home.isEmpty || px.y > 31, self.settings.garden { self.farm.open(.den) }
+            else { for b in home { b.fox.wake() } }
         }
     }
 
-    func popMenu(_ e: NSEvent) {
-        let menu = buildMenu()
-        NSMenu.popUpContextMenu(menu, with: e, for: foxView)
+    func popMenu(_ e: NSEvent, on view: NSView) {
+        NSMenu.popUpContextMenu(buildMenu(), with: e, for: view)
     }
 
     // MARK: Menu bar
@@ -292,14 +364,55 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func buildMenu() -> NSMenu {
         let m = NSMenu()
         let name = settings.name
-        let head = NSMenuItem(title: "\(name) is \(fox.stateName)", action: nil, keyEquivalent: "")
+        func doing(_ b: FoxBody) -> String { b === awayBody ? "on a trip" : b.fox.stateName }
+        var status = "\(name) is \(doing(kit))"
+        if let f = friend { status += " · \(settings.friendName) is \(doing(f))" }
+        let head = NSMenuItem(title: status, action: nil, keyEquivalent: "")
         head.isEnabled = false
         m.addItem(head)
         m.addItem(.separator())
-        m.addItem(item("Call \(name) over", #selector(callOver)))
-        m.addItem(item("Send \(name) home", #selector(sendHome)))
-        m.addItem(item(fox.forcedSleep || fox.activity == .sleep ? "Wake up" : "Go to sleep", #selector(toggleSleep)))
-        if !mailbox.isEmpty { m.addItem(item("Read mailbox (\(mailbox.count))", #selector(openMailbox))) }
+        m.addItem(item("Call \(name) over", #selector(callOver), icon: FoxArt.callIcon))
+        m.addItem(item("Send \(name) home", #selector(sendHome), icon: FoxArt.denIcon))
+        m.addItem(item(fox.forcedSleep || fox.activity == .sleep ? "Wake up" : "Go to sleep", #selector(toggleSleep), icon: FoxArt.moonIcon))
+        if !mailbox.isEmpty { m.addItem(item("Read mailbox (\(mailbox.count))", #selector(openMailbox), icon: FoxArt.mailIcon)) }
+        m.addItem(.separator())
+        m.addItem(item("\(settings.friendName), the yellow fox", #selector(toggleFriend), on: friend != nil, icon: FoxArt.headIcon(.yellow)))
+        if friend != nil {
+            let play = NSMenuItem(title: "Play together", action: nil, keyEquivalent: "")
+            play.image = Self.menuImage(FoxArt.ballIcon)
+            let sub = NSMenu()
+            let titles: [Duo.Game: String] = [.greet: "Say hi", .chase: "Play tag", .leapfrog: "Leapfrog", .chat: "Have a chat",
+                                              .walk: "Go for a walk", .nap: "Nap together"]
+            for g in Duo.Game.allCases {
+                let it = item(titles[g] ?? g.rawValue, #selector(playGame(_:)), on: duo?.game == g)
+                it.representedObject = g.rawValue
+                sub.addItem(it)
+            }
+            play.submenu = sub
+            m.addItem(play)
+        }
+        m.addItem(.separator())
+        if settings.garden {
+            for (t, title) in [(FarmModel.Tab.today, "Today's wishes"), (.garden, "Garden"), (.den, "Den"), (.trips, "Trips"), (.shop, "Shop"), (.bag, "Bag"), (.album, "Album")] {
+                let it = item(title, #selector(openTab(_:)), icon: t.icon)
+                it.representedObject = t.rawValue
+                m.addItem(it)
+            }
+            if let g = farm.state.snack { m.addItem(item("Give \(name) a \(g.rawValue)", #selector(giveTreat), icon: FoxArt.icon(g))) }
+            m.addItem(.separator())
+            if let f = farm.state.focus {
+                m.addItem(item("Stop focusing (\(FarmView.time(f.remaining(Date()))) left)", #selector(stopFocus), icon: FoxArt.focusIcon))
+            } else {
+                let focus = NSMenuItem(title: "Focus together", action: nil, keyEquivalent: "")
+                focus.image = Self.menuImage(FoxArt.focusIcon)
+                let sub = NSMenu()
+                for n in FocusSession.lengths { let it = item("\(n) minutes", #selector(startFocus(_:)), icon: FoxArt.clockIcon); it.representedObject = n; sub.addItem(it) }
+                focus.submenu = sub
+                m.addItem(focus)
+            }
+            m.addItem(.separator())
+        }
+        m.addItem(item("Show the garden", #selector(toggleGarden), on: settings.garden))
         m.addItem(.separator())
         m.addItem(item("Mischief mode", #selector(toggleMischief), on: settings.mischief))
         m.addItem(item("Sounds", #selector(toggleSounds), on: settings.sounds))
@@ -310,18 +423,55 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return m
     }
 
-    func item(_ title: String, _ sel: Selector, on: Bool? = nil) -> NSMenuItem {
+    static func menuImage(_ s: Sprite) -> NSImage {
+        let k = 16 / CGFloat(max(s.width, s.height))
+        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { r in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            c.interpolationQuality = .none
+            let w = CGFloat(s.width) * k, h = CGFloat(s.height) * k
+            c.draw(s.image, in: CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h))
+            return true
+        }
+    }
+
+    func item(_ title: String, _ sel: Selector, on: Bool? = nil, icon: Sprite? = nil) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
         i.target = self
         if let on { i.state = on ? .on : .off }
+        if let icon { i.image = Self.menuImage(icon) }
         return i
     }
 
     @objc func callOver() { enqueue(FoxRequest(cmd: "come"), client: nil) }
     @objc func sendHome() { enqueue(FoxRequest(cmd: "home"), client: nil) }
     @objc func toggleSleep() {
-        if fox.forcedSleep || fox.activity == .sleep { fox.wake() } else { fox.forcedSleep = true }
+        if fox.forcedSleep || fox.activity == .sleep { for b in bodies { b.fox.wake() } } else { for b in bodies { b.fox.forcedSleep = true } }
     }
+    @objc func toggleFriend() { setFriend(friend == nil) }
+    @objc func playGame(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let g = Duo.Game(rawValue: raw) else { return }
+        startGame(g)
+    }
+
+    /// Wakes them and starts a game. Returns an error message if they can't play right now.
+    @discardableResult
+    func startGame(_ g: Duo.Game?) -> String? {
+        guard let duo else { return "no friend: run `fox friend on` first" }
+        if settings.quietNow { return "quiet hours: they're asleep" }
+        if farm.focusing { return "it's focus time" }
+        if awayBody != nil { return "one of them is on a trip" }
+        if current != nil { return "\(settings.name) is busy with a message" }
+        for b in bodies { b.fox.wake() }
+        duo.play(g)
+        return nil
+    }
+    @objc func openTab(_ sender: NSMenuItem) {
+        if let t = (sender.representedObject as? String).flatMap(FarmModel.Tab.init(rawValue:)) { farm.open(t) }
+    }
+    @objc func startFocus(_ sender: NSMenuItem) { if let n = sender.representedObject as? Int { farm.change { try $0.startFocus(minutes: n) } } }
+    @objc func stopFocus() { farm.change { $0.stopFocus() } }
+    @objc func giveTreat() { if let g = farm.state.snack { farm.feed(g, friend: false) } }
+    @objc func toggleGarden() { settings.garden.toggle(); farm.apply() }
     @objc func toggleMischief() { settings.mischief.toggle() }
     @objc func toggleSounds() { settings.sounds.toggle() }
     @objc func toggleQuiet() { settings.quietEnabled.toggle() }
@@ -333,6 +483,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func quit() { NSApp.terminate(nil) }
 
     @objc func openMailbox() {
+        if mailbox.isEmpty, farm.hasPost { farm.open(.album); return }
         guard !mailbox.isEmpty, current == nil else { return }
         let msgs = mailbox
         enqueue(FoxRequest(cmd: "mailbox", text: msgs.joined(separator: "\n\n")), client: nil)
@@ -370,14 +521,55 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch req.cmd {
         case "status":
             var r = FoxResponse(status: "ok")
-            r.state = fox.stateName
+            r.state = awayBody === kit ? "travelling" : fox.stateName
             r.position = [Double(fox.pos.x.rounded()), Double(fox.pos.y.rounded())]
             r.screen = world.nearestScreen(to: fox.pos) + 1
-            r.atHome = fox.atHome
+            r.atHome = fox.atHome && awayBody !== kit
             r.userIdleS = (userIdle * 10).rounded() / 10
-            r.quiet = settings.quietNow
+            r.quiet = settings.quietNow || farm.focusing
             r.mailbox = mailbox.count
             r.queue = queue.count + (current == nil ? 0 : 1)
+            r.friend = friend.map { $0 === awayBody ? "travelling" : $0.fox.stateName }
+            r.game = duo?.game?.rawValue
+            client.reply(r)
+        case "friend":
+            switch req.text?.lowercased() {
+            case "on", "yes", "true": setFriend(true)
+            case "off", "no", "false": setFriend(false)
+            case nil, "": break
+            default: client.reply(.error("usage: fox friend on|off")); return
+            }
+            var r = FoxResponse(status: "ok"); r.friend = friend?.fox.stateName ?? "off"
+            client.reply(r)
+        case "play":
+            var g: Duo.Game?
+            if let t = req.text?.lowercased(), !t.isEmpty, t != "any" {
+                guard let gg = Duo.Game(rawValue: t) else {
+                    client.reply(.error("unknown game \(t); one of \(Duo.Game.allCases.map(\.rawValue).joined(separator: ", "))")); return
+                }
+                g = gg
+            }
+            if let err = startGame(g) { client.reply(.error(err)) } else { client.reply(FoxResponse(status: "ok")) }
+        case "farm", "plant", "focus":
+            guard settings.garden else { client.reply(.error("the garden is hidden (turn it on in the menu)")); return }
+            if req.cmd == "plant" {
+                guard let c = req.text.flatMap({ Crop(rawValue: $0.lowercased()) }) else {
+                    client.reply(.error("usage: fox plant \(Crop.allCases.map(\.rawValue).joined(separator: "|"))")); return
+                }
+                if let e = farm.change({ try $0.plant(c) }) { client.reply(.error(e)); return }
+            }
+            if req.cmd == "focus" {
+                let t = req.text?.lowercased() ?? "25"
+                if t == "stop" { farm.change { $0.stopFocus() } }
+                else if let n = Int(t) { if let e = farm.change({ try $0.startFocus(minutes: n) }) { client.reply(.error(e)); return } }
+                else { client.reply(.error("usage: fox focus [MINUTES|stop]")); return }
+            }
+            if req.cmd == "farm", let w = req.text?.lowercased().split(separator: " "), w.first == "open" {
+                let t = w.count > 1 ? FarmModel.Tab(rawValue: String(w[1])) : .garden
+                guard let t else { client.reply(.error("no tab \(w[1])")); return }
+                farm.open(t)
+            }
+            var r = FoxResponse(status: "ok"); r.farm = farm.report
             client.reply(r)
         case "cancel":
             for j in queue { j.reply(FoxResponse(status: "cancelled")) }
@@ -385,9 +577,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let c = current { c.reply(FoxResponse(status: "cancelled")); finish(c) }
             client.reply(FoxResponse(status: "ok"))
         case "sleep":
-            fox.forcedSleep = true; client.reply(FoxResponse(status: "ok"))
+            for b in bodies { b.fox.forcedSleep = true }; client.reply(FoxResponse(status: "ok"))
         case "wake":
-            fox.wake(); client.reply(FoxResponse(status: "ok"))
+            for b in bodies { b.fox.wake() }; client.reply(FoxResponse(status: "ok"))
         case "say", "ask":
             guard let t = req.text, !t.isEmpty else { client.reply(.error("missing text")); return }
             enqueue(req, client: client)
@@ -450,6 +642,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "ask": 300
         case "say", "mailbox": 120
         case "find-me": 600
+        case "focus-done": 60
         default: 30
         }
     }
@@ -459,7 +652,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fox.wake()
         fox.forcedSleep = false
         switch j.req.cmd {
-        case "say", "ask", "find-me", "come", "mailbox":
+        case "say", "ask", "find-me", "come", "mailbox", "focus-done":
             fox.task = .cursor
             if j.req.cmd != "come" { fox.show(.exclaim, for: 1.2) }
         case "home":
@@ -502,13 +695,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Stay put where she is while talking.
         if let k = fox.support { fox.task = .place(k, fox.pos.x) }
         switch j.req.cmd {
-        case "say", "mailbox":
+        case "say", "mailbox", "focus-done":
             fox.setActivity(.read, for: .infinity)
-            play("Pop")
-            bubble.present(title: j.req.cmd == "mailbox" ? "\(name) · mailbox" : "\(name) · from Gladis", text: j.req.text ?? "", options: ["OK"], freeText: false) { [weak self] _ in
+            play(j.req.cmd == "focus-done" ? "Glass" : "Pop")
+            bubble.present(title: j.req.cmd == "mailbox" ? "\(name) · mailbox" : j.req.cmd == "focus-done" ? "\(name) · focus time" : "\(name) · from Gladis", text: j.req.text ?? "", options: ["OK"], freeText: false) { [weak self] _ in
                 guard let self else { return }
                 j.reply(FoxResponse(status: "read"))
                 self.fox.show(.heart, for: 1.5)
+                self.farm.messageRead()
                 self.finish(j)
             }
             if j.req.wait != true { j.reply(FoxResponse(status: "shown")) }

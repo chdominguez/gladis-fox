@@ -125,12 +125,15 @@ struct FlowButtons: View {
 struct PixelButton: View {
     let title: String
     var primary = false
+    var icon: Sprite?
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+            HStack(spacing: 4) {
+                if let icon { PixelIcon(sprite: icon, size: 14) }
+                Text(title).font(.system(size: 12, weight: .semibold, design: .rounded)).lineLimit(1).fixedSize()
+            }
                 .foregroundStyle(primary ? .white : BubbleView.ink)
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 6).fill(primary ? BubbleView.fox.opacity(hover ? 0.85 : 1) : Color.white.opacity(hover ? 0.7 : 1)))
